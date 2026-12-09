@@ -464,6 +464,29 @@
         }
 
         window.onload = init;
+      document.addEventListener('DOMContentLoaded', () => {
+        // Sostituisci 'ID_CONTENITORE_CARD' con l'id del div dove elenchi i lavori/codici
+        const container = document.getElementById('ID_CONTENITORE_CARD'); 
+    
+        fetch('./forks.json')
+          .then(res => res.json())
+          .then(forks => {
+            forks.forEach(repo => {
+              // Crea l'elemento adattandolo alla struttura HTML delle tue card esistenti
+              const card = document.createElement('div');
+              card.className = 'work-card code-item'; // <-- Usa le classi CSS del tuo sito
+              card.innerHTML = `
+                <span class="badge">💻 Code (Fork)</span>
+                <h3><a href="${repo.url}" target="_blank">${repo.name}</a></h3>
+                <p>${repo.description || ''}</p>
+                ${repo.language ? `<span class="tag">${repo.language}</span>` : ''}
+              `;
+              container.appendChild(card);
+            });
+          })
+          .catch(err => console.error('Errore caricamento forks:', err));
+      });
     </script>
+
 </body>
 </html>
