@@ -144,7 +144,8 @@
 
         .links { 
             display: flex; 
-            gap: 15px; 
+            flex-wrap: wrap;
+            gap: 10px 15px; 
             border-top: 1px solid #e2e8f0; 
             padding-top: 15px; 
         }
@@ -198,19 +199,189 @@
     </div>
 
     <script>
+        // GitHub organization whose forks are listed automatically
+        const GITHUB_ORG = 'AIGO-IIT';
+        const FORKS_CACHE_KEY = 'aigo-forks-v2';
+        const FORKS_CACHE_TTL = 60 * 60 * 1000; // 1 hour, keeps us well under GitHub's 60 req/h anonymous limit
+
         let allData = [];
         let currentCategory = 'all';
 
         async function init() {
-            try {
-                const response = await fetch('references.json');
-                allData = await response.json();
-                populateFilters();
-                filterData();
-            } catch (error) {
-                console.error('Error:', error);
-                document.getElementById('papersList').innerHTML = '<div class="empty-state">Error loading the database (references.json).</div>';
+            const list = document.getElementById('papersList');
+            list.innerHTML = '<div class="empty-state">Loading…</div>';
+
+            let manual = [];
+            let forks = [];
+            const [manualRes, forksRes] = await Promise.allSettled([loadManualEntries(), loadForks()]);
+
+            if (manualRes.status === 'fulfilled') manual = manualRes.value;
+            else console.error('Error loading references.json:', manualRes.reason);
+
+            if (forksRes.status === 'fulfilled') forks = forksRes.value;
+            else console.warn('Could not load forks from GitHub:', forksRes.reason);
+
+            allData = mergeEntries(manual, forks);
+
+            if (allData.length === 0 && manualRes.status === 'rejected') {
+                list.innerHTML = '<div class="empty-state">Error loading the database.</div>';
+                return;
             }
+            populateFilters();
+            filterData();
+        }
+
+        async function loadManualEntries() {
+            const response = await fetch('references.json', { cache: 'no-cache' });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+        }
+
+        // Fetches every fork owned by the organization, plus the repo it was forked from.
+        async function loadForks() {
+            try {
+                const cached = JSON.parse(localStorage.getItem(FORKS_CACHE_KEY));
+                if (cached && Date.now() - cached.time < FORKS_CACHE_TTL) return cached.items;
+            } catch (e) { /* storage unavailable: just fetch */ }
+
+            const headers = { Accept: 'application/vnd.github+json' };
+            const res = await fetch(`https://api.github.com/orgs/${GITHUB_ORG}/repos?type=forks&per_page=100&sort=updated`, { headers });
+            if (!res.ok) throw new Error('GitHub API HTTP ' + res.status);
+            const repos = (await res.json()).filter(r => r.fork && !r.archived && !r.private);
+
+            // The list endpoint doesn't include the parent repo: one extra call per fork.
+            // The README comes from raw.githubusercontent.com, which doesn't count against the API limit.
+            const items = await Promise.all(repos.map(async repo => {
+                const [parent, readme] = await Promise.all([
+                    fetch(repo.url, { headers })
+                        .then(r => r.ok ? r.json() : null)
+                        .then(d => (d && d.parent) || null)
+                        .catch(() => null),
+                    loadReadme(repo)
+                ]);
+                return forkToItem(repo, parent, extractLinks(readme));
+            }));
+
+            try { localStorage.setItem(FORKS_CACHE_KEY, JSON.stringify({ time: Date.now(), items })); } catch (e) {}
+            return items;
+        }
+
+        async function loadReadme(repo) {
+            const branch = repo.default_branch || 'main';
+            for (const name of ['README.md', 'readme.md', 'Readme.md', 'README.rst', 'README']) {
+                try {
+                    const r = await fetch(`https://raw.githubusercontent.com/${repo.full_name}/${encodeURIComponent(branch)}/${name}`);
+                    if (r.ok) return await r.text();
+                } catch (e) { /* try next name */ }
+            }
+            return '';
+        }
+
+        // Finds the paper link, project page and venue mentioned in a README.
+        function extractLinks(text) {
+            const out = { paper_url: '', project_url: '', conference: '', year: null };
+            if (!text) return out;
+
+            const clean = u => u.replace(/[)\]>"'.,;]+$/, '');
+            const paperPatterns = [
+                /https?:\/\/arxiv\.org\/(?:abs|pdf)\/[\w.\/-]+/i,
+                /https?:\/\/openreview\.net\/(?:forum|pdf)\?id=[\w-]+/i,
+                /https?:\/\/openaccess\.thecvf\.com\/[^\s)"'<>\]]+/i,
+                /https?:\/\/(?:proceedings\.neurips\.cc|papers\.nips\.cc)\/[^\s)"'<>\]]+/i,
+                /https?:\/\/proceedings\.mlr\.press\/[^\s)"'<>\]]+/i,
+                /https?:\/\/aclanthology\.org\/[^\s)"'<>\]]+/i,
+                /https?:\/\/ojs\.aaai\.org\/[^\s)"'<>\]]+/i,
+                /https?:\/\/link\.springer\.com\/[^\s)"'<>\]]+/i,
+                /https?:\/\/ieeexplore\.ieee\.org\/[^\s)"'<>\]]+/i,
+                /https?:\/\/dl\.acm\.org\/doi\/[^\s)"'<>\]]+/i,
+                /https?:\/\/(?:dx\.)?doi\.org\/[^\s)"'<>\]]+/i
+            ];
+            for (const re of paperPatterns) {
+                const m = text.match(re);
+                if (m) {
+                    out.paper_url = clean(m[0])
+                        .replace(/arxiv\.org\/pdf\//i, 'arxiv.org/abs/')
+                        .replace(/(arxiv\.org\/abs\/[\w.\/-]+?)(?:v\d+)?\.pdf$/i, '$1');
+                    break;
+                }
+            }
+
+            // Project page: a link written next to "project page" / "website" / "homepage"
+            const proj = text.match(/(?:project\s*page|project\s*website|homepage|website)[^\n]{0,80}?(https?:\/\/[^\s)"'<>\]]+)/i);
+            if (proj) out.project_url = clean(proj[1]);
+
+            const venues = 'CVPR|ICCV|ECCV|WACV|BMVC|NeurIPS|NIPS|ICML|ICLR|AAAI|IJCAI|AISTATS|UAI|KDD|WWW|ACL|EMNLP|NAACL|COLING|MICCAI|ISBI|ICRA|IROS|RSS|CoRL|SIGGRAPH(?: Asia)?|TPAMI|IJCV|TMLR|JMLR|Nature|Science';
+            const v = text.match(new RegExp(`\\b(${venues})\\s*[' ]?\\s*((?:19|20)?\\d{2})\\b`));
+            if (v) {
+                let y = v[2].length === 2 ? '20' + v[2] : v[2];
+                const name = v[1] === 'NIPS' ? 'NeurIPS' : v[1];
+                out.conference = `${name} ${y}`;
+                out.year = parseInt(y, 10);
+            }
+            return out;
+        }
+
+        // Topics on the fork drive the card: "paper" / "dataset" set the category,
+        // all other topics become keywords. Default category is "code".
+        function forkToItem(repo, parent, found = {}) {
+            const topics = repo.topics || [];
+            let category = 'code';
+            if (topics.includes('dataset')) category = 'dataset';
+            else if (topics.includes('paper')) category = 'paper';
+
+            const keywords = topics
+                .filter(t => t !== 'paper' && t !== 'dataset' && t !== 'code')
+                .map(t => t.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+
+            return {
+                id: 'fork-' + repo.id,
+                category,
+                title: repo.description || repo.name,
+                authors: parent ? parent.owner.login : '',
+                conference: found.conference || 'N/A',
+                year: found.year || new Date(repo.created_at).getFullYear(),
+                keywords,
+                repo_url: repo.html_url,
+                original_author_url: parent ? parent.html_url : '',
+                paper_url: found.paper_url || '',
+                // Homepage set on the repo (or on the original) beats a link guessed from the README
+                project_url: repo.homepage || (parent && parent.homepage) || found.project_url || '',
+                stars: parent ? parent.stargazers_count : repo.stargazers_count,
+                auto: true
+            };
+        }
+
+        const normUrl = u => (u || '').toLowerCase().replace(/\/+$/, '');
+
+        // Entries in references.json win: if one points to the same repo as a fork,
+        // the manual entry is kept and only its missing fields are filled from GitHub.
+        function mergeEntries(manual, forks) {
+            const byUrl = new Map(manual.map(m => [normUrl(m.repo_url), m]));
+            const extra = [];
+            forks.forEach(f => {
+                const m = byUrl.get(normUrl(f.repo_url));
+                if (m) {
+                    for (const k of ['authors', 'original_author_url', 'stars', 'paper_url', 'project_url']) {
+                        if (!m[k] && f[k]) m[k] = f[k];
+                    }
+                    if ((!m.conference || m.conference === 'N/A') && f.conference !== 'N/A') {
+                        m.conference = f.conference;
+                        m.year = f.year;
+                    }
+                    if (!m.keywords || m.keywords.length === 0) m.keywords = f.keywords;
+                } else {
+                    extra.push(f);
+                }
+            });
+            return [...manual, ...extra];
+        }
+
+        function esc(value) {
+            return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        function safeUrl(u) {
+            return /^https?:\/\//i.test(u || '') ? esc(u) : '';
         }
 
         function setCategory(category, element) {
@@ -225,7 +396,7 @@
 
         function populateFilters() {
             const confs = new Set(allData.map(p => p.conference).filter(c => c && c !== "N/A"));
-            const keywords = new Set(allData.flatMap(p => p.keywords));
+            const keywords = new Set(allData.flatMap(p => p.keywords || []));
             
             const confSelect = document.getElementById('confSelect');
             confs.forEach(c => confSelect.add(new Option(c, c)));
@@ -251,20 +422,27 @@
 
             list.innerHTML = data.map(item => {
                 const catInfo = getCategoryLabel(item.category);
+                const repoUrl = safeUrl(item.repo_url);
+                const authorUrl = safeUrl(item.original_author_url);
+                const paperUrl = safeUrl(item.paper_url);
+                const projectUrl = safeUrl(item.project_url);
                 return `
                 <div class="paper-card">
                     <div class="category-badge ${catInfo.class}">${catInfo.text}</div>
-                    <h3 class="paper-title">${item.title}</h3>
+                    <h3 class="paper-title">${esc(item.title)}</h3>
                     <div class="paper-meta">
-                        <div><strong>Authors:</strong> ${item.authors}</div>
-                        ${item.conference !== "N/A" ? `<div><strong>Venue:</strong> ${item.conference} (${item.year})</div>` : ''}
+                        ${item.authors ? `<div><strong>Authors:</strong> ${esc(item.authors)}</div>` : ''}
+                        ${item.conference && item.conference !== "N/A" ? `<div><strong>Venue:</strong> ${esc(item.conference)} (${esc(item.year)})</div>` : ''}
+                        ${item.stars ? `<div><strong>Stars:</strong> ⭐ ${esc(item.stars)}</div>` : ''}
                     </div>
                     <div class="keywords">
-                        ${item.keywords.map(k => `<span class="badge">${k}</span>`).join('')}
+                        ${(item.keywords || []).map(k => `<span class="badge">${esc(k)}</span>`).join('')}
                     </div>
                     <div class="links">
-                        <a href="${item.repo_url}" target="_blank">📦 AIGO Repo</a>
-                        <a href="${item.original_author_url}" target="_blank">👤 Original Author</a>
+                        ${repoUrl ? `<a href="${repoUrl}" target="_blank" rel="noopener">📦 AIGO Repo</a>` : ''}
+                        ${authorUrl ? `<a href="${authorUrl}" target="_blank" rel="noopener">👤 Original Author</a>` : ''}
+                        ${paperUrl ? `<a href="${paperUrl}" target="_blank" rel="noopener">📄 Paper</a>` : ''}
+                        ${projectUrl ? `<a href="${projectUrl}" target="_blank" rel="noopener">🌐 Project</a>` : ''}
                     </div>
                 </div>
             `}).join('');
