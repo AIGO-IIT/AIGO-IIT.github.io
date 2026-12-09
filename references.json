@@ -1,34 +1,48 @@
 [
   {
     "id": "paper-1",
+    "hidden": true,
     "category": "paper",
     "title": "Accepted Paper Title Example",
     "authors": "John Doe, AIGO Research Group",
     "conference": "CVPR 2026",
     "year": 2026,
-    "keywords": ["Computer Vision", "Machine Learning"],
+    "keywords": [
+      "Computer Vision",
+      "Machine Learning"
+    ],
     "repo_url": "https://github.com/AIGO-Lab/repo-name",
     "original_author_url": "https://github.com/original-author/repo-name"
   },
   {
     "id": "code-1",
+    "hidden": true,
     "category": "code",
     "title": "AIGO Core Utility Library",
     "authors": "AIGO Dev Team",
     "conference": "N/A",
     "year": 2026,
-    "keywords": ["Python", "Library", "Tools"],
+    "keywords": [
+      "Python",
+      "Library",
+      "Tools"
+    ],
     "repo_url": "https://github.com/AIGO-Lab/core-tools",
     "original_author_url": "https://github.com/original-author/core-tools"
   },
   {
     "id": "dataset-1",
+    "hidden": true,
     "category": "dataset",
     "title": "Medical Imaging Dataset",
     "authors": "AIGO Data Team",
     "conference": "NeurIPS Datasets 2026",
     "year": 2026,
-    "keywords": ["Dataset", "Medical", "MRI"],
+    "keywords": [
+      "Dataset",
+      "Medical",
+      "MRI"
+    ],
     "repo_url": "https://github.com/AIGO-Lab/medical-dataset",
     "original_author_url": "https://github.com/original-author/dataset"
   }

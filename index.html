@@ -373,7 +373,8 @@
                     extra.push(f);
                 }
             });
-            return [...manual, ...extra];
+            // "hidden": true in references.json removes the entry, and any fork with the same repo_url
+            return [...manual, ...extra].filter(item => item.hidden !== true);
         }
 
         function esc(value) {
