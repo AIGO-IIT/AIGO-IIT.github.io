@@ -16,12 +16,12 @@ jobs:
 
       - name: Scarica e filtra le repo forked di aigo-iit
         run: |
-          curl -s "https://github.com" | \
+          curl -s -H "Accept: application/vnd.github+json" "https://github.com" | \
           jq '[.[] | {name: .name, url: .html_url, description: .description, language: .language, topics: .topics, updated_at: .updated_at}]' > forks.json
 
       - name: Salva le modifiche
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@https://github.com"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
           git add forks.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Aggiornamento quotidiano forks aigo-iit" && git push)
